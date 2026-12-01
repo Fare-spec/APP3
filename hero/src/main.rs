@@ -697,3 +697,4 @@ fn explore(
     writeln!(journal, "{summary}")?;
     Ok(())
 }
+
