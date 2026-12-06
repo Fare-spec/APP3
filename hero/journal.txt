@@ -1,0 +1,2 @@
+100003 messages, 3617 new pages, 3618 pages known, stopped: message limit reached (root changed: previous map saved in carte_precedente.txt)
+416989 messages, 10010 new pages, 10011 pages known, stopped: perlimpimpin found (root changed: previous map saved in carte_precedente.txt)

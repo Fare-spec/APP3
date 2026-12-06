@@ -1,1 +1,0 @@
-debut		Veuillez d'abord vous connecter en utilisant login <identifiant> <mot-de-passe>\n

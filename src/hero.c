@@ -7,16 +7,16 @@
 #define MAX_MESSAGE 128
 #define REPLY_SIZE (MAXREP + 1)
 
-static const size_t CHEMIN_GAGNE[][2] = {
-    {0, 2}, {1, 2}, {1, 2}, {0, 2}, {0, 2}, {1, 2}, {1, 2}, {0, 2}, {1, 2}, {0, 2},
-    {0, 2}, {1, 2}, {0, 2}, {0, 1}, {0, 1}, {1, 2}, {1, 2}, {1, 2}, {0, 1}, {1, 2},
-    {0, 1}, {0, 1}, {0, 2}, {2, 3}, {2, 3}, {0, 3}, {2, 3}, {2, 3}, {1, 3}, {2, 3},
-    {0, 3}, {2, 3}, {0, 3}, {0, 2}, {3, 5}, {0, 1}, {1, 2}, {3, 4}, {4, 5}, {1, 5},
-    {1, 2}, {0, 2}, {3, 5}, {0, 4}, {0, 18}, {0, 1}, {0, 21}, {0, 1}, {0, 22}, {0, 1},
-    {0, 9}, {0, 1}, {0, 6}, {0, 1}, {0, 4}, {0, 1}, {0, 10}, {0, 1}, {0, 14}, {0, 1},
-    {0, 4}, {0, 1}, {0, 4}, {0, 1}, {0, 6}, {0, 1}, {0, 5}, {0, 1}, {1, 24}, {1, 2},
-    {0, 5}, {0, 1}, {0, 1}, {3, 5}, {2, 5}, {0, 1}, {2, 5}, {4, 5}, {1, 2}, {0, 1},
-    {79, 144}, {109, 145}};
+static const size_t CHEMIN_GAGNE[] = {
+    1, 0, 1, 0, 1, 1, 0, 0, 0, 1,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 1,
+    0, 0, 1, 1, 2, 2, 0, 2, 0, 2,
+    2, 1, 2, 1, 1, 0, 1, 0, 0, 0,
+    1, 1, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 22, 1,
+    0, 0, 0, 4, 3, 0, 4, 4, 0, 0,
+    65, 89};
 #define CHEMIN_GAGNE_LEN (sizeof CHEMIN_GAGNE / sizeof CHEMIN_GAGNE[0])
 
 static char reponse[REPLY_SIZE];
@@ -163,10 +163,9 @@ static void win_route(const char *credentials) {
     for (size_t step = 0; step < CHEMIN_GAGNE_LEN; step++) {
         char **options;
         size_t count = parse_options(text, &options);
-        size_t position = CHEMIN_GAGNE[step][0];
-        size_t expected = CHEMIN_GAGNE[step][1];
-        if (count != expected || position >= count) {
-            printf("route differs at step %zu: %zu options instead of %zu: ", step + 1, count, expected);
+        size_t position = CHEMIN_GAGNE[step];
+        if (position >= count) {
+            printf("route differs at step %zu: choice position %zu with only %zu options: ", step + 1, position, count);
             print_oneline(stdout, text);
             printf("\n");
             free(text);

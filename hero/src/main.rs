@@ -10,7 +10,7 @@ const HOST: &str = "im2ag-appolab.u-ga.fr";
 const PORT: u16 = 443;
 const MAX_RESPONSE: usize = 100_000;
 const MAX_MESSAGE: usize = 128;
-const MAX_MESSAGES: usize = 100_000;
+const MAX_MESSAGES: usize = 100_00000;
 const CARTE_FILE: &str = "carte.txt";
 const DEBUT: &str = "debut";
 
@@ -436,13 +436,29 @@ fn main() {
     };
 
     let arguments: Vec<String> = env::args().collect();
-    let mode = arguments.get(1).map(String::as_str).unwrap_or("");
+    let find_win_path = arguments.iter().any(|arg| arg == "--find_win_path");
+    let mode = arguments
+        .iter()
+        .skip(1)
+        .find(|arg| !arg.starts_with("--"))
+        .map(String::as_str)
+        .unwrap_or("");
     let result = match mode {
         "aide" => ask_for_help(&address, &credentials),
         "rejouer" => replay(&address, &credentials, arguments.get(2).map(String::as_str)),
         "gagner" => win_route(&address, &credentials),
         "sonder" => probe(&address, &credentials),
-        _ => explore(&address, &credentials, mode, arguments.get(2).cloned()),
+        _ => explore(
+            &address,
+            &credentials,
+            mode,
+            arguments
+                .iter()
+                .skip(1)
+                .find(|arg| !arg.starts_with("--") && arg.as_str() != mode)
+                .cloned(),
+            find_win_path,
+        ),
     };
     if let Err(error) = result {
         eprintln!("hero: {error}");
@@ -573,6 +589,7 @@ fn explore(
     credentials: &str,
     mode: &str,
     zone: Option<String>,
+    find_win_path: bool,
 ) -> io::Result<()> {
     let play_win = mode == "complet" || mode == "right";
     let right_first = play_win;
@@ -642,8 +659,29 @@ fn explore(
         }
         let (text, sent) = advance(&mut client, &mut response, &mut game, &mut game_active, &path)?;
         messages += sent;
+        println!("searching page {target} at depth {}", path.len());
         if text.contains("L'exercice est terminé") {
             reason = String::from("session ended by the server");
+            break;
+        }
+        if find_win_path && text.contains("perlimpimpin") {
+            let positions = path
+                .iter()
+                .scan(DEBUT.to_string(), |current, page_id| {
+                    let position = map
+                        .get(current)
+                        .and_then(|page| page.options.iter().position(|option| option == page_id));
+                    *current = page_id.clone();
+                    Some(position)
+                })
+                .collect::<Option<Vec<_>>>();
+            if let Some(positions) = positions {
+                println!("found perlimpimpin at page {target} at depth {}", path.len());
+                println!("choice positions (0-based): {}", positions.iter().map(usize::to_string).collect::<Vec<_>>().join(" "));
+            } else {
+                println!("found perlimpimpin at page {target}, but its choice path could not be resolved");
+            }
+            reason = String::from("perlimpimpin found");
             break;
         }
         let options = parse_options(&text);
@@ -656,8 +694,9 @@ fn explore(
         if new_pages % 25 == 0 {
             let minutes = run_start.elapsed().as_secs_f64() / 60.0;
             println!(
-                "[{:>6.1} min] {} pages known, {} messages, {:.1} pages/min, {} options waiting (minimum left)",
+                "[{:>6.1} min] depth {}, {} pages known, {} messages, {:.1} pages/min, {} options waiting (minimum left)",
                 minutes,
+                path.len(),
                 map.len(),
                 messages,
                 new_pages as f64 / minutes.max(1e-9),
