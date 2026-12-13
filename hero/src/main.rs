@@ -14,7 +14,17 @@ const MAX_MESSAGES: usize = 100_00000;
 const CARTE_FILE: &str = "carte.txt";
 const DEBUT: &str = "debut";
 
-const CHEMIN_GAGNE: [(usize, usize); 82] = [(0, 2), (1, 2), (1, 2), (0, 2), (0, 2), (1, 2), (1, 2), (0, 2), (1, 2), (0, 2), (0, 2), (1, 2), (0, 2), (0, 1), (0, 1), (1, 2), (1, 2), (1, 2), (0, 1), (1, 2), (0, 1), (0, 1), (0, 2), (2, 3), (2, 3), (0, 3), (2, 3), (2, 3), (1, 3), (2, 3), (0, 3), (2, 3), (0, 3), (0, 2), (3, 5), (0, 1), (1, 2), (3, 4), (4, 5), (1, 5), (1, 2), (0, 2), (3, 5), (0, 4), (0, 18), (0, 1), (0, 21), (0, 1), (0, 22), (0, 1), (0, 9), (0, 1), (0, 6), (0, 1), (0, 4), (0, 1), (0, 10), (0, 1), (0, 14), (0, 1), (0, 4), (0, 1), (0, 4), (0, 1), (0, 6), (0, 1), (0, 5), (0, 1), (1, 24), (1, 2), (0, 5), (0, 1), (0, 1), (3, 5), (2, 5), (0, 1), (2, 5), (4, 5), (1, 2), (0, 1), (79, 144), (109, 145)];
+const CHEMIN_GAGNE: [usize; 82] = [
+    1, 0, 1, 0, 1, 1, 0, 0, 0, 1,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 1,
+    0, 0, 1, 1, 2, 2, 0, 2, 0, 2,
+    2, 1, 2, 1, 1, 0, 1, 0, 0, 0,
+    1, 1, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 22, 1,
+    0, 0, 0, 4, 3, 0, 4, 4, 0, 0,
+    65, 89,
+];
 
 #[cfg(target_os = "linux")]
 const TCP_QUICKACK: i32 = 12;
@@ -238,6 +248,50 @@ fn parse_options(text: &str) -> Vec<String> {
         }
     }
     Vec::new()
+}
+
+// Byte-oriented fast path used by the fixed known-win route. All syntax and
+// page IDs are ASCII, so there is no need to validate or allocate UTF-8 text.
+fn option_at(response: &[u8], wanted: usize) -> (usize, Option<&[u8]>) {
+    const BETWEEN: &[u8] = b"entre la page ";
+    const PAGE: &[u8] = b"la page ";
+    if let Some(start) = response.windows(BETWEEN.len()).position(|w| w == BETWEEN) {
+        let rest = &response[start + BETWEEN.len()..];
+        let end = rest.iter().position(|&b| b == b'.').unwrap_or(rest.len());
+        let choices = &rest[..end];
+        let mut count = 0;
+        let mut selected = None;
+        let mut offset = 0;
+        loop {
+            let segment = &choices[offset..];
+            let id_end = segment
+                .iter()
+                .position(|byte| !byte.is_ascii_alphanumeric())
+                .unwrap_or(segment.len());
+            if id_end != 0 {
+                if count == wanted {
+                    selected = Some(&segment[..id_end]);
+                }
+                count += 1;
+            }
+            let Some(marker) = segment.windows(PAGE.len()).position(|w| w == PAGE) else {
+                break;
+            };
+            offset += marker + PAGE.len();
+        }
+        if count != 0 {
+            return (count, selected);
+        }
+    }
+    for marker in [b"continue en page ".as_slice(), b"continue en allant \xC3\xA0 la page "] {
+        if let Some(start) = response.windows(marker.len()).position(|w| w == marker) {
+            let rest = &response[start + marker.len()..];
+            let end = rest.iter().position(|byte| !byte.is_ascii_alphanumeric()).unwrap_or(rest.len());
+            let id = (end != 0).then(|| &rest[..end]);
+            return (usize::from(id.is_some()), if wanted == 0 { id } else { None });
+        }
+    }
+    (0, None)
 }
 
 struct Page {
@@ -503,32 +557,111 @@ fn replay(address: &str, credentials: &str, choices: Option<&str>) -> io::Result
     Ok(())
 }
 
-fn win_route(address: &str, credentials: &str) -> io::Result<()> {
+const ROUTE_FILE: &str = "chemin_gagnant.txt";
+
+fn load_route() -> io::Result<Vec<usize>> {
+    match fs::read_to_string(ROUTE_FILE) {
+        Ok(text) => text
+            .split_whitespace()
+            .map(|value| {
+                value
+                    .parse::<usize>()
+                    .map_err(|error| io::Error::new(ErrorKind::InvalidData, error))
+            })
+            .collect(),
+        Err(error) if error.kind() == ErrorKind::NotFound => Ok(CHEMIN_GAGNE.to_vec()),
+        Err(error) => Err(error),
+    }
+}
+
+fn save_route(route: &[usize]) -> io::Result<()> {
+    let text: Vec<String> = route.iter().map(usize::to_string).collect();
+    fs::write(ROUTE_FILE, text.join("\n") + "\n")
+}
+
+fn route_to_win(map: &Map) -> Option<Vec<usize>> {
+    let mut parents: HashMap<String, (String, usize)> = HashMap::new();
+    let mut seen: HashSet<String> = HashSet::from([DEBUT.to_string()]);
+    let mut queue: VecDeque<String> = VecDeque::from([DEBUT.to_string()]);
+    while let Some(current) = queue.pop_front() {
+        let Some(page) = map.get(&current) else {
+            continue;
+        };
+        if page.options.is_empty() && page.text.contains("perlimpimpin") {
+            let mut positions = Vec::new();
+            let mut node = current.clone();
+            while node != DEBUT {
+                let (parent, position) = parents.get(&node)?.clone();
+                positions.push(position);
+                node = parent;
+            }
+            positions.reverse();
+            return Some(positions);
+        }
+        for (index, option) in page.options.iter().enumerate() {
+            if seen.insert(option.clone()) {
+                parents.insert(option.clone(), (current.clone(), index));
+                queue.push_back(option.clone());
+            }
+        }
+    }
+    None
+}
+
+fn run_route(address: &str, credentials: &str, route: &[usize]) -> io::Result<bool> {
     let mut response = vec![0u8; MAX_RESPONSE];
     let mut client = login(address, credentials, &mut response)?;
 
-    let mut text = play_path(&mut client, &mut response, &[])?;
-    for (step, &(position, expected)) in CHEMIN_GAGNE.iter().enumerate() {
-        let options = parse_options(&text);
-        if options.len() != expected || position >= options.len() {
-            println!(
-                "route differs at step {} : {} options instead of {expected} : {}",
-                step + 1,
-                options.len(),
-                text.replace('\n', " ")
-            );
-            return Ok(());
-        }
-        let size = send(&mut client, &mut response, options[position].as_bytes())?;
-        text = reply_text(&response, size);
+    let mut size = send(&mut client, &mut response, b"start")?;
+    if response[..size].windows(b"choisissez un nom".len()).any(|window| window == b"choisissez un nom") {
+        size = send(&mut client, &mut response, b"spectre")?;
     }
-    println!("final page : {}", text.replace('\n', " "));
-    let size = send(&mut client, &mut response, b"perlimpimpin")?;
+    for (step, &position) in route.iter().enumerate() {
+        let (option_count, selected) = option_at(&response[..size], position);
+        let mut page = [0u8; MAX_MESSAGE - 4];
+        let page_len = selected.map_or(0, |id| id.len());
+        if page_len == 0 || page_len > page.len() {
+            println!(
+                "route differs at step {} : choice index {position} unavailable ({} options) : {}",
+                step + 1,
+                option_count,
+                reply_text(&response, size).replace('\n', " ")
+            );
+            return Ok(false);
+        }
+        page[..page_len].copy_from_slice(selected.unwrap());
+        size = send(&mut client, &mut response, &page[..page_len])?;
+    }
+    let final_text = reply_text(&response, size);
+    println!("final page : {}", final_text.replace('\n', " "));
+    if !final_text.contains("perlimpimpin") {
+        println!("this page is not the win page");
+        return Ok(false);
+    }
+    size = send(&mut client, &mut response, b"perlimpimpin")?;
     println!(
         "reply to perlimpimpin : {}",
         reply_text(&response, size).replace('\n', " ")
     );
-    Ok(())
+    Ok(true)
+}
+
+fn win_route(address: &str, credentials: &str) -> io::Result<()> {
+    let route = load_route()?;
+    if run_route(address, credentials, &route)? {
+        return Ok(());
+    }
+    println!("the saved route did not reach the win page: exploring the map to find a new route");
+    explore(address, credentials, "", None, false)?;
+    let map = load_map(CARTE_FILE)?;
+    let new_route = route_to_win(&map).ok_or_else(|| io::Error::other("no perlimpimpin page in the map"))?;
+    save_route(&new_route)?;
+    println!("new route saved to {ROUTE_FILE} ({} steps)", new_route.len());
+    if run_route(address, credentials, &new_route)? {
+        Ok(())
+    } else {
+        Err(io::Error::other("the new route did not reach the win page"))
+    }
 }
 
 fn probe(address: &str, credentials: &str) -> io::Result<()> {
