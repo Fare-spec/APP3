@@ -14,7 +14,7 @@
         packages = with pkgs; [
           clang-tools # wrapped clangd (knows Nix include paths), keep before clang
           clang
-          bear # `bear -- make` generates compile_commands.json for clangd
+          bear # `bear -- make` generates compile_commands.json for clangd (used by neovim)
           gnumake
           gdb
           valgrind
